@@ -203,6 +203,8 @@ function App() {
       if (sequence === refreshSequence.current) setError(reason instanceof Error ? reason.message : "读取本地日程失败，请检查应用数据库状态。");
     } finally { if (sequence === refreshSequence.current) setBusy(false); }
   }, [range.from, range.to, timezone]);
+  const currentRefresh = useRef(refresh);
+  useEffect(() => { currentRefresh.current = refresh; }, [refresh]);
   useCalendarUpdates(refresh);
   useEffect(() => {
     const timer = window.setTimeout(() => { void refresh(); }, 0);
@@ -220,6 +222,16 @@ function App() {
       const event = await getPersonalEvent(item.eventId);
       if (event) setEditor({ event, occurrence: item, date: dateInZone(new Date(item.startUtc), timezone) });
     } catch (reason) { setError(reason instanceof Error ? reason.message : "无法读取日程详情"); }
+  }
+  async function quickCreate({ start, end }: Span, title: string) {
+    try {
+      await createPersonalEvent({ ...emptyDraft(selectedDate, timezone, clockTime(start), end - start), title });
+      await currentRefresh.current();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
+    }
   }
   async function reschedule(item: CalendarOccurrence, span: Span) {
     if (eventWorking) return;
@@ -425,9 +437,9 @@ function App() {
       </header>
 
       {page === "weekly" ? <WeeklyTodos timezone={timezone} /> : page === "settings" ? <><Settings timezone={timezone} onTimezoneChange={setTimezone} /><CanvasSettings canvasStatus={canvasStatus} notice={canvasNotice} onConnect={connectCanvas} onTest={runCanvasTest} onSync={runCanvasSync} onDisconnect={disconnectCanvas} /><SjtuSettings status={sjtuStatus} notice={sjtuNotice} onStart={openSjtuLogin} onFinish={finishSjtuLoginFlow} onDisconnect={disconnectSjtu} onSync={refreshSjtu} /><BackupSettings onRestored={refresh} /></> : <>
-        <section className="calendar-toolbar"><div><h2>{view === "day" ? displayDate(selectedDate, { month: "long", day: "numeric", weekday: "long" }) : view === "week" ? `${displayDate(range.from)} – ${displayDate(range.to)}` : displayMonth(selectedDate, timezone)}</h2><p>{view === "day" ? "双击或拖选新建 · 拖动日程移动，拉伸上下边缘调时长 · 课程旁 ＋ 同时段添加" : view === "overview" ? "点击日期查看清单 · 本地日程勾选纳入总览 · 每次重复独立完成" : "单击周视图空白时段快捷新建 · Ctrl+N 新建 · Ctrl+←/→ 切换日期 · Ctrl+1/2 周/月视图"}</p></div><button className="refresh-button" aria-label="刷新 Canvas 作业" title={canvasStatus.configured ? "从 Canvas 获取最新作业" : "连接 Canvas 后可刷新作业"} onClick={() => void refreshCanvasAssignments()} disabled={busy} type="button"><span aria-hidden="true">↻</span>刷新 Canvas 作业</button></section>
+        <section className="calendar-toolbar"><div><h2>{view === "day" ? displayDate(selectedDate, { month: "long", day: "numeric", weekday: "long" }) : view === "week" ? `${displayDate(range.from)} – ${displayDate(range.to)}` : displayMonth(selectedDate, timezone)}</h2><p>{view === "day" ? "单击添加事项 · 拖动上下边框调整时长" : view === "overview" ? "点击日期查看清单 · 本地日程勾选纳入总览 · 每次重复独立完成" : "单击周视图空白时段快捷新建 · Ctrl+N 新建 · Ctrl+←/→ 切换日期 · Ctrl+1/2 周/月视图"}</p></div><button className="refresh-button" aria-label="刷新 Canvas 作业" title={canvasStatus.configured ? "从 Canvas 获取最新作业" : "连接 Canvas 后可刷新作业"} onClick={() => void refreshCanvasAssignments()} disabled={busy} type="button"><span aria-hidden="true">↻</span>刷新 Canvas 作业</button></section>
         {error && <div className="error-banner" role="alert">{error}<button onClick={() => void refresh()} type="button">重试</button></div>}
-        {view === "overview" ? <DdlOverview days={days} selectedDate={selectedDate} today={today} timezone={timezone} items={overviewItems} working={overviewWorking || busy} onSelectDate={setSelectedDate} onToggle={completeOverviewItem} onOpen={openOverviewItem} /> : view === "week" || view === "day" ? <WeekView onReschedule={reschedule} working={eventWorking} days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} timezone={timezone} onOpenCourse={setSelectedCourse} onSelectDate={setSelectedDate} onOpen={openItem} onNew={openNew} /> : <MonthView days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} selectedMonth={selectedMonth} onSelectDate={setSelectedDate} onOpenCourse={setSelectedCourse} onOpen={openItem} onNew={openNew} />}
+        {view === "overview" ? <DdlOverview days={days} selectedDate={selectedDate} today={today} timezone={timezone} items={overviewItems} working={overviewWorking || busy} onSelectDate={setSelectedDate} onToggle={completeOverviewItem} onOpen={openOverviewItem} /> : view === "week" || view === "day" ? <WeekView onQuickCreate={quickCreate} onReschedule={reschedule} working={eventWorking} days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} timezone={timezone} onOpenCourse={setSelectedCourse} onSelectDate={setSelectedDate} onOpen={openItem} onNew={openNew} /> : <MonthView days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} selectedMonth={selectedMonth} onSelectDate={setSelectedDate} onOpenCourse={setSelectedCourse} onOpen={openItem} onNew={openNew} />}
         {view !== "overview" && <CanvasDeadlineStrip days={days} deadlines={canvasByDay} timezone={timezone} onComplete={markCanvasDeadline} />}
         <footer className="calendar-footer"><span><i className="online-dot" />数据保存在此设备</span><span>{busy ? "正在读取本地日程…" : `${occurrences.length} 个日程实例`}</span></footer>
       </>}
@@ -561,9 +573,10 @@ function CanvasDeadlineStrip({ days, deadlines, timezone, onComplete }: { days: 
   return <section className={days.length === 1 ? "canvas-strip single-day" : "canvas-strip"} aria-label="Canvas 截止事项">{days.map((day) => <div className="canvas-strip-day" key={day}>{(deadlines.get(day) ?? []).map((item) => <div className={`canvas-deadline ${canvasCompleted(item) ? "completed" : ""}`} key={`${item.courseId}-${item.assignmentId}`}><label><input type="checkbox" aria-label={`标记 ${item.title} 完成`} checked={canvasCompleted(item)} disabled={canvasRemotelyCompleted(item)} title={canvasSubmissionLabel(item)} onChange={(event) => onComplete(item, event.target.checked)} /><a href={item.htmlUrl} target="_blank" rel="noreferrer" title={item.courseName}>{item.title}</a></label><small>{canvasSubmissionLabel(item)} · {item.courseName} · {new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(item.dueAt))}</small></div>)}</div>)}</section>;
 }
 
-function WeekView({ onReschedule, working, days, grouped, coursesByDay, selectedDate, today, timezone, onOpenCourse, onSelectDate, onOpen, onNew }: {
+function WeekView({ onQuickCreate, onReschedule, working, days, grouped, coursesByDay, selectedDate, today, timezone, onOpenCourse, onSelectDate, onOpen, onNew }: {
   days: string[]; grouped: Map<string, CalendarOccurrence[]>; coursesByDay: Map<string, SjtuCourseOccurrence[]>; selectedDate: string; today: string; timezone: string;
   onOpenCourse: (item: SjtuCourseOccurrence) => void; onSelectDate: (date: string) => void; onOpen: (item: CalendarOccurrence) => void; onNew: (date: string, startTime?: string, duration?: number) => void;
+  onQuickCreate: (span: Span, title: string) => Promise<boolean>;
   working: boolean; onReschedule: (item: CalendarOccurrence, span: Span) => void;
 }) {
   function quickAddFromTimeSlot(event: ReactMouseEvent<HTMLDivElement>, day: string) {
@@ -581,7 +594,7 @@ function WeekView({ onReschedule, working, days, grouped, coursesByDay, selected
     {!single && <div className="week-head"><div className="time-gutter" />{days.map((day) => <button key={day} className={`day-heading ${day === selectedDate ? "focus" : ""} ${day === today ? "is-today" : ""}`} onClick={() => onSelectDate(day)} type="button"><span>{weekday(day)}</span><strong>{Number(day.slice(-2))}</strong><small>{(grouped.get(day) ?? []).length ? "有日程" : ""}</small></button>)}</div>}
     {single ? <DayColumn key={selectedDate} date={selectedDate} timezone={timezone} items={grouped.get(selectedDate) ?? []}
       courses={coursesByDay.get(selectedDate) ?? []} onOpen={onOpen} onOpenCourse={onOpenCourse}
-      onNew={({ start, end }) => onNew(selectedDate, clockTime(start), end - start)}
+      onQuickCreate={onQuickCreate}
       working={working} onReschedule={onReschedule} /> : <div className="week-scroll"><div className="time-grid"><div className="time-gutter">{Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => <span style={{ top: `${i * HOUR_HEIGHT - 8}px` }} key={i}>{String(FIRST_HOUR + i).padStart(2, "0")}:00</span>)}</div>{days.map((day) => {
       const timed = [...(grouped.get(day) ?? []).filter((item) => item.category !== "deadline" && !item.allDay), ...(coursesByDay.get(day) ?? [])];
       const overlapLayout = layoutOverlaps(timed);

@@ -105,21 +105,42 @@ describe("calendar window", () => {
     expect((screen.getByLabelText("结束") as HTMLInputElement).value).toMatch(/T08:30$/);
   });
 
-  it("prefills the day editor from double clicks and reverse drags", async () => {
+  it("adds a day block with one click and resizes before saving inline", async () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "日" }));
     const track = container.querySelector(".day-track")!;
-    fireEvent.doubleClick(track, { clientY: 96 * 9 });
-    expect(screen.getByLabelText<HTMLInputElement>("开始").value).toMatch(/T09:00$/);
-    expect(screen.getByLabelText<HTMLInputElement>("结束").value).toMatch(/T10:00$/);
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(track, { clientY: 96 * 9 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const input = screen.getByLabelText("事项标题");
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: "阅读" } });
+    const block = container.querySelector(".day-draft")!;
+    Object.assign(block, { setPointerCapture: vi.fn() });
+    for (const [edge, hour] of [["start", 9], ["end", 10]] as const) {
+      fireEvent.pointerDown(block.querySelector('[data-edge="' + edge + '"]')!, { pointerId: 1, clientY: 96 * hour });
+      fireEvent.pointerUp(block, { pointerId: 1, clientY: 96 * (hour - 0.25) });
+    }
+    expect(screen.getByText("08:45 – 09:45")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByLabelText("事项标题")).toBeNull());
+    expect(invoke).toHaveBeenCalledWith("create_personal_event", { event: expect.objectContaining({
+      title: "阅读", startLocal: expect.stringMatching(/T08:45:00$/), endLocal: expect.stringMatching(/T09:45:00$/),
+    }) });
+  });
+
+  it("keeps reverse drag creation inline and discards empty blocks", async () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "日" }));
+    const track = container.querySelector(".day-track")!;
     Object.assign(track, { setPointerCapture: vi.fn() });
     fireEvent.pointerDown(track, { pointerId: 1, clientY: 96 * 16 });
     fireEvent.pointerMove(track, { pointerId: 1, clientY: 96 * 14.5 });
     expect(screen.getByText(/90 分钟/)).toBeInTheDocument();
     fireEvent.pointerUp(track, { pointerId: 1, clientY: 96 * 14.5 });
-    expect(screen.getByLabelText<HTMLInputElement>("开始").value).toMatch(/T14:30$/);
-    expect(screen.getByLabelText<HTMLInputElement>("结束").value).toMatch(/T16:00$/);
+    expect(screen.getByText("14:30 – 16:00")).toBeInTheDocument();
+    fireEvent.blur(screen.getByLabelText("事项标题"));
+    expect(screen.queryByLabelText("事项标题")).toBeNull();
+    expect(invoke.mock.calls.some(([command]) => command === "create_personal_event")).toBe(false);
   });
 
   it("offers a parallel event during a class and resizes only one recurring occurrence", async () => {

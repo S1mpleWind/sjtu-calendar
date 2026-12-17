@@ -20,7 +20,7 @@ type Props = {
   working: boolean;
   onOpen: (item: CalendarOccurrence) => void;
   onOpenCourse: (course: SjtuCourseOccurrence) => void;
-  onNew: (span: Span) => void;
+  onQuickCreate: (span: Span, title: string) => Promise<boolean>;
   onReschedule: (item: CalendarOccurrence, span: Span) => void;
 };
 
@@ -44,12 +44,39 @@ function selection({ mode, anchor, initial }: Gesture, minute: number): Span {
   return { start: from, end: clamp(snap(Math.max(anchor, minute)), from + step, 1440) };
 }
 
-export default function DayColumn({ date, timezone, items, courses, working, onOpen, onOpenCourse, onNew, onReschedule }: Props) {
+export default function DayColumn({ date, timezone, items, courses, working, onOpen, onOpenCourse, onQuickCreate, onReschedule }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const dragged = useRef(false);
   const [preview, setPreview] = useState<Span | null>(null);
+  const [draft, setDraft] = useState<Span | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const saving = useRef(false);
+  const nextBlock = useRef<Span | null>(null);
+
+  function add(span: Span) {
+    if (working) return;
+    if (saving.current) nextBlock.current = span;
+    else setDraft(span);
+  }
+  async function commit() {
+    if (!draft || saving.current) return;
+    const title = input.current?.value.trim();
+    if (!title) { setDraft(null); return; }
+    saving.current = true;
+    if (input.current) input.current.readOnly = true;
+    const saved = await onQuickCreate(draft, title);
+    saving.current = false;
+    const next = nextBlock.current;
+    nextBlock.current = null;
+    if (input.current) {
+      input.current.readOnly = false;
+      if (saved) input.current.value = "";
+      if (!saved || next) input.current.focus();
+    }
+    if (saved) setDraft(next);
+  }
   const timed = [...items.filter(item => !item.allDay && item.category !== "deadline"), ...courses];
   const layout = layoutOverlaps(timed);
 
@@ -109,7 +136,8 @@ export default function DayColumn({ date, timezone, items, courses, working, onO
     gesture.current = null;
     setPreview(null);
     if (!dragged.current) return;
-    if (!drag.item) onNew(span);
+    if (drag.mode === "create") add(span);
+    else if (!drag.item) setDraft(span);
     else if (span.start !== drag.initial.start || span.end !== drag.initial.end) onReschedule(drag.item, span);
   }
 
@@ -124,10 +152,10 @@ export default function DayColumn({ date, timezone, items, courses, working, onO
         onLostPointerCapture={e => {
           if (gesture.current?.id === e.pointerId) { gesture.current = null; setPreview(null); }
         }}
-        onDoubleClick={e => {
+        onClick={e => {
           if (e.target !== e.currentTarget || dragged.current || working) return;
           const start = Math.min(1440 - step, snap(minuteAt(e.clientY)));
-          onNew({ start, end: start + 60 });
+          add({ start, end: Math.min(start + 60, 1440) });
         }}>
         {timed.map(item => {
           const span = dayMinutes(item, date, timezone);
@@ -160,9 +188,28 @@ export default function DayColumn({ date, timezone, items, courses, working, onO
               {editable && <i data-edge="end" />}
             </button>
             {course && <button className="course-add" type="button" aria-label={item.title + " 同时段新建日程"}
-              title="在这节课的时间新建日程" onClick={() => onNew(span)}>＋</button>}
+              title="在这节课的时间新建日程" onClick={() => add(span)}>＋</button>}
           </div>;
         })}
+        {draft && <div className="day-card day-draft" style={position(draft)}
+          onPointerDown={e => {
+            const edge = (e.target as HTMLElement).dataset.edge;
+            if (e.target === input.current) return;
+            if (edge !== "start" && edge !== "end") { e.preventDefault(); input.current?.focus(); return; }
+            e.preventDefault();
+            if (!saving.current) begin(e, edge, draft);
+          }}>
+          <i data-edge="start" />
+          <input autoFocus ref={input} aria-label="事项标题" placeholder="输入事项" maxLength={160}
+            onBlur={() => void commit()}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing || saving.current) return;
+              if (e.key === "Enter") { e.preventDefault(); void commit(); }
+              if (e.key === "Escape" && !gesture.current) setDraft(null);
+            }} />
+          <span>{label(draft)}</span>
+          <i data-edge="end" />
+        </div>}
         {preview && <div className="day-preview" style={position(preview)}>{label(preview)} · {preview.end - preview.start} 分钟</div>}
       </div>
     </div>
