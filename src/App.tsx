@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   createPersonalEvent, deletePersonalEvent, getBackendStatus, getCalendarOccurrences, getCanvasConnectionStatus, getCanvasDeadlines, setCanvasAssignmentCompleted, saveCanvasCredentials, clearCanvasCredentials, testCanvasConnection, syncCanvas,
   getSjtuConnectionStatus, getSjtuCourseOccurrences, setSjtuOccurrenceNote, startSjtuLogin, finishSjtuLogin, clearSjtuLogin, syncSjtu,
@@ -10,15 +10,16 @@ import {
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { toggleWidget } from "./lib/backend";
 import "./App.css";
-import { dayMinutes, groupByDay } from "./lib/calendar-days";
+import DayColumn, { type Span } from "./DayColumn";
+import { clockTime, dayMinutes, groupByDay, layoutOverlaps } from "./lib/calendar-days";
 import { useCalendarUpdates } from "./lib/calendar-updates";
 import DdlOverview from "./DdlOverview";
 import WeeklyTodos from "./WeeklyTodos";
 import { buildOverviewItems, type OverviewItem } from "./lib/ddl-overview";
 import { canvasCompleted, canvasRemotelyCompleted, canvasSubmissionLabel } from "./lib/canvas-status";
 
-type View = "week" | "month" | "overview";
-type EditorState = { event?: PersonalEvent; occurrence?: CalendarOccurrence; date: string; startTime?: string; includeInOverview?: boolean };
+type View = "day" | "week" | "month" | "overview";
+type EditorState = { event?: PersonalEvent; occurrence?: CalendarOccurrence; date: string; startTime?: string; duration?: number; includeInOverview?: boolean };
 const ZONES = ["Asia/Shanghai", "Asia/Tokyo", "America/New_York", "Europe/London", "UTC"];
 const FIRST_HOUR = 7;
 const LAST_HOUR = 23;
@@ -32,6 +33,10 @@ function addDays(key: string, amount: number) {
 function mondayOf(key: string) {
   const day = new Date(`${key}T00:00:00Z`).getUTCDay();
   return addDays(key, -((day + 6) % 7));
+}
+function shiftView(date: string, view: View, offset: number) {
+  if (view === "day") return addDays(date, offset);
+  return view === "week" ? addDays(date, offset * 7) : shiftMonth(date, offset);
 }
 function monthStart(key: string) { return `${key.slice(0, 7)}-01`; }
 function monthEnd(key: string) {
@@ -86,9 +91,9 @@ function localNow(timezone: string, date: string) {
   return key === date ? `${part("hour")}:${part("minute")}` : "09:00";
 }
 function localValue(value: string) { return value.length === 16 ? `${value}:00` : value; }
-function emptyDraft(date: string, timezone: string, startTime = localNow(timezone, date)): EventDraft {
+function emptyDraft(date: string, timezone: string, startTime = localNow(timezone, date), duration = 60): EventDraft {
   const [hour, minute] = startTime.split(":").map(Number);
-  const endTotal = hour * 60 + minute + 60;
+  const endTotal = hour * 60 + minute + duration;
   const endDate = endTotal >= 24 * 60 ? addDays(date, 1) : date;
   const end = `${String(Math.floor(endTotal % (24 * 60) / 60)).padStart(2, "0")}:${String(endTotal % 60).padStart(2, "0")}`;
   return { title: "", description: "", location: "", category: "event", startLocal: `${date}T${startTime}:00`, endLocal: `${endDate}T${end}:00`, timezone, allDay: false, rrule: null, color: "#4f46e5", includeInOverview: false };
@@ -98,35 +103,6 @@ function localDateTime(utc: string, timezone: string) {
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? "00";
   return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}`;
 }
-function layoutOverlaps<T extends { occurrenceId: string; startUtc: string; endUtc: string }>(items: T[]) {
-  const sorted = [...items].sort((a, b) => a.startUtc.localeCompare(b.startUtc));
-  const layout = new Map<string, { column: number; columns: number }>();
-  let cluster: T[] = [];
-  let clusterEnd = -Infinity;
-  const placeCluster = () => {
-    const slots: T[][] = [];
-    for (const item of cluster) {
-      const start = Date.parse(item.startUtc);
-      const end = Date.parse(item.endUtc);
-      let column = slots.findIndex((slot) => slot.every((other) => Date.parse(other.endUtc) <= start || Date.parse(other.startUtc) >= end));
-      if (column < 0) column = slots.length;
-      (slots[column] ??= []).push(item);
-      layout.set(item.occurrenceId, { column, columns: 0 });
-    }
-    for (const item of cluster) layout.get(item.occurrenceId)!.columns = slots.length;
-    cluster = [];
-    clusterEnd = -Infinity;
-  };
-  for (const item of sorted) {
-    const start = Date.parse(item.startUtc);
-    if (cluster.length && start >= clusterEnd) placeCluster();
-    cluster.push(item);
-    clusterEnd = Math.max(clusterEnd, Date.parse(item.endUtc));
-  }
-  if (cluster.length) placeCluster();
-  return layout;
-}
-
 function App() {
   const [timezone, setTimezone] = useState(() => localStorage.getItem("calendar-timezone") || "Asia/Shanghai");
   const [view, setView] = useState<View>("week");
@@ -177,6 +153,7 @@ function App() {
     return () => { active = false; unlisten.forEach((stop) => stop()); };
   }, [timezone]);
   const range = useMemo(() => {
+    if (view === "day") return { from: selectedDate, to: selectedDate };
     if (view === "week") {
       const from = mondayOf(selectedDate);
       return { from, to: addDays(from, 6) };
@@ -233,16 +210,45 @@ function App() {
   }, [refresh]);
 
   function navigate(offset: number) {
-    const date = view === "week" ? addDays(selectedDate, offset * 7) : shiftMonth(selectedDate, offset);
+    const date = shiftView(selectedDate, view, offset);
     setSelectedDate(date);
     setMiniMonth(date);
   }
-  function openNew(date = selectedDate, startTime?: string) { setEditor({ date, startTime, includeInOverview: view === "overview" }); }
+  function openNew(date = selectedDate, startTime?: string, duration?: number) { setEditor({ date, startTime, duration, includeInOverview: view === "overview" }); }
   async function openItem(item: CalendarOccurrence) {
     try {
       const event = await getPersonalEvent(item.eventId);
       if (event) setEditor({ event, occurrence: item, date: dateInZone(new Date(item.startUtc), timezone) });
     } catch (reason) { setError(reason instanceof Error ? reason.message : "无法读取日程详情"); }
+  }
+  async function reschedule(item: CalendarOccurrence, span: Span) {
+    if (eventWorking) return;
+    setEventWorking(true);
+    try {
+      const event = await getPersonalEvent(item.eventId);
+      if (!event) throw new Error("找不到该日程，请刷新后重试");
+      const original = dayMinutes(item, selectedDate, timezone);
+      const shift = (utc: string, delta: number, target: number) => {
+        const moved = new Date(Date.parse(utc) + delta * 60000).toISOString();
+        const expected = target === 1440 ? addDays(selectedDate, 1) + "T00:00" : selectedDate + "T" + clockTime(target);
+        if (!localDateTime(moved, timezone).startsWith(expected)) throw new Error("跨越夏令时切换，请点开日程手动调整时间");
+        return localDateTime(moved, item.timezone);
+      };
+      const times = {
+        startLocal: shift(item.startUtc, span.start - original.start, span.start),
+        endLocal: shift(item.endUtc, span.end - original.end, span.end),
+      };
+      if (event.rrule) {
+        await setRecurrenceException(event.id, item.originalStartLocal, "override", {
+          ...times, title: item.title, description: item.description, location: item.location,
+          category: item.category, timezone: item.timezone, allDay: item.allDay,
+          color: item.color, includeInOverview: item.includeInOverview,
+        });
+      } else await updatePersonalEvent(event.id, { ...event, ...times });
+      await refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally { setEventWorking(false); }
   }
   async function saveItem(draft: EventDraft, scope: "series" | "single") {
     if (!editor) return;
@@ -366,7 +372,7 @@ function App() {
       } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
         const offset = event.key === "ArrowLeft" ? -1 : 1;
-        const date = view === "week" ? addDays(selectedDate, offset * 7) : shiftMonth(selectedDate, offset);
+        const date = shiftView(selectedDate, view, offset);
         setPage("calendar"); setSelectedDate(date); setMiniMonth(date);
       } else if (event.key === "1") {
         event.preventDefault(); setView("week"); setPage("calendar");
@@ -412,16 +418,16 @@ function App() {
         <div className="heading"><p className="eyebrow">{page === "weekly" ? "按周管理任务" : page === "calendar" ? "你的安排，一目了然" : "本地偏好设置"}</p><h1>{page === "weekly" ? "每周 Todo" : page === "calendar" ? view === "overview" ? "DDL 总览" : "日历" : "设置"}</h1></div>
         {page === "calendar" ? <>
           <div className={`date-nav ${view === "overview" ? "overview-date-nav" : ""}`}><button aria-label={view === "overview" ? "DDL 上个月" : "上一个时间段"} title={view === "overview" ? "上个月" : undefined} onClick={() => navigate(-1)} type="button">{view === "overview" ? "‹ 上月" : "‹"}</button><button className="today-button" onClick={() => { const currentDate = todayInZone(timezone); setSelectedDate(currentDate); setMiniMonth(currentDate); }} type="button">{view === "overview" ? "本月" : "今天"}</button><button aria-label={view === "overview" ? "DDL 下个月" : "下一个时间段"} title={view === "overview" ? "下个月" : undefined} onClick={() => navigate(1)} type="button">{view === "overview" ? "下月 ›" : "›"}</button><strong>{displayMonth(selectedDate, timezone)}</strong></div>
-          <div className="view-switch" role="group" aria-label="日历视图"><button className={view === "week" ? "selected" : ""} onClick={() => setView("week")} type="button">周</button><button className={view === "month" ? "selected" : ""} onClick={() => setView("month")} type="button">月</button></div>
+          <div className="view-switch" role="group" aria-label="日历视图"><button className={view === "day" ? "selected" : ""} onClick={() => setView("day")} type="button">日</button><button className={view === "week" ? "selected" : ""} onClick={() => setView("week")} type="button">周</button><button className={view === "month" ? "selected" : ""} onClick={() => setView("month")} type="button">月</button></div>
           <button className="widget-open-button" onClick={() => void toggleWidget().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "无法打开 Widget"))} type="button">▣ Widget</button>
           <button className="new-button" onClick={() => openNew()} type="button"><span>＋</span>新建日程</button>
         </> : <div className="topbar-spacer" />}
       </header>
 
       {page === "weekly" ? <WeeklyTodos timezone={timezone} /> : page === "settings" ? <><Settings timezone={timezone} onTimezoneChange={setTimezone} /><CanvasSettings canvasStatus={canvasStatus} notice={canvasNotice} onConnect={connectCanvas} onTest={runCanvasTest} onSync={runCanvasSync} onDisconnect={disconnectCanvas} /><SjtuSettings status={sjtuStatus} notice={sjtuNotice} onStart={openSjtuLogin} onFinish={finishSjtuLoginFlow} onDisconnect={disconnectSjtu} onSync={refreshSjtu} /><BackupSettings onRestored={refresh} /></> : <>
-        <section className="calendar-toolbar"><div><h2>{view === "week" ? `${displayDate(range.from)} – ${displayDate(range.to)}` : displayMonth(selectedDate, timezone)}</h2><p>{view === "overview" ? "点击日期查看清单 · 本地日程勾选纳入总览 · 每次重复独立完成" : "单击周视图空白时段快捷新建 · Ctrl+N 新建 · Ctrl+←/→ 切换日期 · Ctrl+1/2 周/月视图"}</p></div><button className="refresh-button" aria-label="刷新 Canvas 作业" title={canvasStatus.configured ? "从 Canvas 获取最新作业" : "连接 Canvas 后可刷新作业"} onClick={() => void refreshCanvasAssignments()} disabled={busy} type="button"><span aria-hidden="true">↻</span>刷新 Canvas 作业</button></section>
+        <section className="calendar-toolbar"><div><h2>{view === "day" ? displayDate(selectedDate, { month: "long", day: "numeric", weekday: "long" }) : view === "week" ? `${displayDate(range.from)} – ${displayDate(range.to)}` : displayMonth(selectedDate, timezone)}</h2><p>{view === "day" ? "双击或拖选新建 · 拖动日程移动，拉伸上下边缘调时长 · 课程旁 ＋ 同时段添加" : view === "overview" ? "点击日期查看清单 · 本地日程勾选纳入总览 · 每次重复独立完成" : "单击周视图空白时段快捷新建 · Ctrl+N 新建 · Ctrl+←/→ 切换日期 · Ctrl+1/2 周/月视图"}</p></div><button className="refresh-button" aria-label="刷新 Canvas 作业" title={canvasStatus.configured ? "从 Canvas 获取最新作业" : "连接 Canvas 后可刷新作业"} onClick={() => void refreshCanvasAssignments()} disabled={busy} type="button"><span aria-hidden="true">↻</span>刷新 Canvas 作业</button></section>
         {error && <div className="error-banner" role="alert">{error}<button onClick={() => void refresh()} type="button">重试</button></div>}
-        {view === "overview" ? <DdlOverview days={days} selectedDate={selectedDate} today={today} timezone={timezone} items={overviewItems} working={overviewWorking || busy} onSelectDate={setSelectedDate} onToggle={completeOverviewItem} onOpen={openOverviewItem} /> : view === "week" ? <WeekView days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} timezone={timezone} onOpenCourse={setSelectedCourse} onSelectDate={setSelectedDate} onOpen={openItem} onNew={openNew} /> : <MonthView days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} selectedMonth={selectedMonth} onSelectDate={setSelectedDate} onOpenCourse={setSelectedCourse} onOpen={openItem} onNew={openNew} />}
+        {view === "overview" ? <DdlOverview days={days} selectedDate={selectedDate} today={today} timezone={timezone} items={overviewItems} working={overviewWorking || busy} onSelectDate={setSelectedDate} onToggle={completeOverviewItem} onOpen={openOverviewItem} /> : view === "week" || view === "day" ? <WeekView onReschedule={reschedule} working={eventWorking} days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} timezone={timezone} onOpenCourse={setSelectedCourse} onSelectDate={setSelectedDate} onOpen={openItem} onNew={openNew} /> : <MonthView days={days} grouped={grouped} coursesByDay={coursesByDay} selectedDate={selectedDate} today={today} selectedMonth={selectedMonth} onSelectDate={setSelectedDate} onOpenCourse={setSelectedCourse} onOpen={openItem} onNew={openNew} />}
         {view !== "overview" && <CanvasDeadlineStrip days={days} deadlines={canvasByDay} timezone={timezone} onComplete={markCanvasDeadline} />}
         <footer className="calendar-footer"><span><i className="online-dot" />数据保存在此设备</span><span>{busy ? "正在读取本地日程…" : `${occurrences.length} 个日程实例`}</span></footer>
       </>}
@@ -552,12 +558,13 @@ function intervalLabel(startUtc: string, endUtc: string, timezone: string) {
 }
 
 function CanvasDeadlineStrip({ days, deadlines, timezone, onComplete }: { days: string[]; deadlines: Map<string, CanvasDeadline[]>; timezone: string; onComplete: (item: CanvasDeadline, completed: boolean) => void }) {
-  return <section className="canvas-strip" aria-label="Canvas 截止事项">{days.map((day) => <div className="canvas-strip-day" key={day}>{(deadlines.get(day) ?? []).map((item) => <div className={`canvas-deadline ${canvasCompleted(item) ? "completed" : ""}`} key={`${item.courseId}-${item.assignmentId}`}><label><input type="checkbox" aria-label={`标记 ${item.title} 完成`} checked={canvasCompleted(item)} disabled={canvasRemotelyCompleted(item)} title={canvasSubmissionLabel(item)} onChange={(event) => onComplete(item, event.target.checked)} /><a href={item.htmlUrl} target="_blank" rel="noreferrer" title={item.courseName}>{item.title}</a></label><small>{canvasSubmissionLabel(item)} · {item.courseName} · {new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(item.dueAt))}</small></div>)}</div>)}</section>;
+  return <section className={days.length === 1 ? "canvas-strip single-day" : "canvas-strip"} aria-label="Canvas 截止事项">{days.map((day) => <div className="canvas-strip-day" key={day}>{(deadlines.get(day) ?? []).map((item) => <div className={`canvas-deadline ${canvasCompleted(item) ? "completed" : ""}`} key={`${item.courseId}-${item.assignmentId}`}><label><input type="checkbox" aria-label={`标记 ${item.title} 完成`} checked={canvasCompleted(item)} disabled={canvasRemotelyCompleted(item)} title={canvasSubmissionLabel(item)} onChange={(event) => onComplete(item, event.target.checked)} /><a href={item.htmlUrl} target="_blank" rel="noreferrer" title={item.courseName}>{item.title}</a></label><small>{canvasSubmissionLabel(item)} · {item.courseName} · {new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(item.dueAt))}</small></div>)}</div>)}</section>;
 }
 
-function WeekView({ days, grouped, coursesByDay, selectedDate, today, timezone, onOpenCourse, onSelectDate, onOpen, onNew }: {
+function WeekView({ onReschedule, working, days, grouped, coursesByDay, selectedDate, today, timezone, onOpenCourse, onSelectDate, onOpen, onNew }: {
   days: string[]; grouped: Map<string, CalendarOccurrence[]>; coursesByDay: Map<string, SjtuCourseOccurrence[]>; selectedDate: string; today: string; timezone: string;
-  onOpenCourse: (item: SjtuCourseOccurrence) => void; onSelectDate: (date: string) => void; onOpen: (item: CalendarOccurrence) => void; onNew: (date: string, startTime?: string) => void;
+  onOpenCourse: (item: SjtuCourseOccurrence) => void; onSelectDate: (date: string) => void; onOpen: (item: CalendarOccurrence) => void; onNew: (date: string, startTime?: string, duration?: number) => void;
+  working: boolean; onReschedule: (item: CalendarOccurrence, span: Span) => void;
 }) {
   function quickAddFromTimeSlot(event: ReactMouseEvent<HTMLDivElement>, day: string) {
     const target = event.target as Element;
@@ -569,9 +576,13 @@ function WeekView({ days, grouped, coursesByDay, selectedDate, today, timezone, 
     const totalMinutes = FIRST_HOUR * 60 + quarterHour;
     onNew(day, `${String(Math.floor(totalMinutes / 60)).padStart(2, "0")}:${String(totalMinutes % 60).padStart(2, "0")}`);
   }
-  return <section className="week-view" aria-label="周日历">
-    <div className="week-head"><div className="time-gutter" />{days.map((day) => <button key={day} className={`day-heading ${day === selectedDate ? "focus" : ""} ${day === today ? "is-today" : ""}`} onClick={() => onSelectDate(day)} type="button"><span>{weekday(day)}</span><strong>{Number(day.slice(-2))}</strong><small>{(grouped.get(day) ?? []).length ? "有日程" : ""}</small></button>)}</div>
-    <div className="week-scroll"><div className="time-grid"><div className="time-gutter">{Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => <span style={{ top: `${i * HOUR_HEIGHT - 8}px` }} key={i}>{String(FIRST_HOUR + i).padStart(2, "0")}:00</span>)}</div>{days.map((day) => {
+  const single = days.length === 1;
+  return <section className={single ? "week-view day-view" : "week-view"} aria-label={single ? "日历时间轴" : "周日历"}>
+    {!single && <div className="week-head"><div className="time-gutter" />{days.map((day) => <button key={day} className={`day-heading ${day === selectedDate ? "focus" : ""} ${day === today ? "is-today" : ""}`} onClick={() => onSelectDate(day)} type="button"><span>{weekday(day)}</span><strong>{Number(day.slice(-2))}</strong><small>{(grouped.get(day) ?? []).length ? "有日程" : ""}</small></button>)}</div>}
+    {single ? <DayColumn key={selectedDate} date={selectedDate} timezone={timezone} items={grouped.get(selectedDate) ?? []}
+      courses={coursesByDay.get(selectedDate) ?? []} onOpen={onOpen} onOpenCourse={onOpenCourse}
+      onNew={({ start, end }) => onNew(selectedDate, clockTime(start), end - start)}
+      working={working} onReschedule={onReschedule} /> : <div className="week-scroll"><div className="time-grid"><div className="time-gutter">{Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => <span style={{ top: `${i * HOUR_HEIGHT - 8}px` }} key={i}>{String(FIRST_HOUR + i).padStart(2, "0")}:00</span>)}</div>{days.map((day) => {
       const timed = [...(grouped.get(day) ?? []).filter((item) => item.category !== "deadline" && !item.allDay), ...(coursesByDay.get(day) ?? [])];
       const overlapLayout = layoutOverlaps(timed);
       return <div className="time-column" key={day} onClick={(event) => quickAddFromTimeSlot(event, day)} title="单击空白时段快速添加日程">{Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => <span className="hour-line" style={{ top: `${i * HOUR_HEIGHT}px` }} key={i} />)}{timed.map((item) => {
@@ -584,9 +595,13 @@ function WeekView({ days, grouped, coursesByDay, selectedDate, today, timezone, 
         const position = overlapLayout.get(item.occurrenceId) ?? { column: 0, columns: 1 };
         const isCourse = "courseId" in item;
         const hasNote = "courseId" in item && item.note.length > 0;
-        return <button className={`event-block ${isCourse ? "course-block" : ""}`} style={{ top: `${Math.max(0, top)}px`, height: `${height}px`, left: `calc(${position.column * 100 / position.columns}% + 3px)`, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 3px)`, borderLeftColor: item.color }} key={item.occurrenceId} onClick={() => isCourse ? onOpenCourse(item) : onOpen(item)} type="button">{hasNote && <span className="course-note-star" aria-label="含备注">★</span>}<strong>{item.title}</strong><span>{isCourse ? intervalLabel(item.startUtc, item.endUtc, timezone) : timeLabel(item, timezone)}</span>{height > 54 && item.location && <small>{item.location}</small>}{isCourse && height > 74 && item.teacher && <small>{item.teacher}</small>}</button>;
+        return <Fragment key={item.occurrenceId}>
+          <button className={`event-block ${isCourse ? "course-block" : ""}`} style={{ top: `${Math.max(0, top)}px`, height: `${height}px`, left: `calc(${position.column * 100 / position.columns}% + 3px)`, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 3px)`, borderLeftColor: item.color }} key={item.occurrenceId} onClick={() => isCourse ? onOpenCourse(item) : onOpen(item)} type="button">{hasNote && <span className="course-note-star" aria-label="含备注">★</span>}<strong>{item.title}</strong><span>{isCourse ? intervalLabel(item.startUtc, item.endUtc, timezone) : timeLabel(item, timezone)}</span>{height > 54 && item.location && <small>{item.location}</small>}{isCourse && height > 74 && item.teacher && <small>{item.teacher}</small>}</button>
+          {isCourse && <button type="button" className="course-add week-course-add" style={{ top: top + height - 22, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 6px)` }} title="在这节课的时间新建日程"
+            aria-label={item.title + " 同时段新建日程"} onClick={() => onNew(day, clockTime(segment.start), segment.end - segment.start)}>＋</button>}
+        </Fragment>;
       })}</div>;
-    })}</div></div>
+    })}</div></div>}
     <div className="deadline-row"><div className="deadline-label">全天 / DDL</div>{days.map((day) => { const items = (grouped.get(day) ?? []).filter((item) => item.category === "deadline" || item.allDay); return <div className="deadline-cell" key={day} onDoubleClick={() => onNew(day)}>{items.length ? items.map((item) => <button key={item.occurrenceId} className={`deadline-chip ${item.category === "deadline" ? "deadline" : "all-day"}`} onClick={() => onOpen(item)} type="button"><span>{item.category === "deadline" ? "◆" : "●"}</span>{item.title}</button>) : <button className="add-inline" onClick={() => onNew(day)} aria-label={`${day} 新建日程`} type="button">＋</button>}</div>; })}</div>
   </section>;
 }
@@ -628,7 +643,7 @@ function EventEditorForm({ editor, timezone, busy: backendBusy, onClose, onSave,
     allDay: editor.occurrence.allDay,
     color: editor.occurrence.color,
     includeInOverview: editor.occurrence.includeInOverview,
-  } : editor.event ?? { ...emptyDraft(editor.date, timezone, editor.startTime), includeInOverview: editor.includeInOverview ?? false };
+  } : editor.event ?? { ...emptyDraft(editor.date, timezone, editor.startTime, editor.duration), includeInOverview: editor.includeInOverview ?? false };
   const [title, setTitle] = useState(initial.title);
   const [description, setDescription] = useState(initial.description);
   const [location, setLocation] = useState(initial.location);

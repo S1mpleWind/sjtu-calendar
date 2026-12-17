@@ -28,3 +28,36 @@ export function dayMinutes(item: Interval, day: string, timezone: string) {
     end: dateInTimezone(new Date(item.endUtc), timezone) > day ? 1440 : minute(item.endUtc),
   };
 }
+
+export function layoutOverlaps<T extends { occurrenceId: string; startUtc: string; endUtc: string }>(items: T[]) {
+  const sorted = [...items].sort((a, b) => a.startUtc.localeCompare(b.startUtc));
+  const layout = new Map<string, { column: number; columns: number }>();
+  let cluster: T[] = [];
+  let clusterEnd = -Infinity;
+  const placeCluster = () => {
+    const slots: T[][] = [];
+    for (const item of cluster) {
+      const start = Date.parse(item.startUtc);
+      const end = Date.parse(item.endUtc);
+      let column = slots.findIndex((slot) => slot.every((other) => Date.parse(other.endUtc) <= start || Date.parse(other.startUtc) >= end));
+      if (column < 0) column = slots.length;
+      (slots[column] ??= []).push(item);
+      layout.set(item.occurrenceId, { column, columns: 0 });
+    }
+    for (const item of cluster) layout.get(item.occurrenceId)!.columns = slots.length;
+    cluster = [];
+    clusterEnd = -Infinity;
+  };
+  for (const item of sorted) {
+    const start = Date.parse(item.startUtc);
+    if (cluster.length && start >= clusterEnd) placeCluster();
+    cluster.push(item);
+    clusterEnd = Math.max(clusterEnd, Date.parse(item.endUtc));
+  }
+  if (cluster.length) placeCluster();
+  return layout;
+}
+
+export function clockTime(minutes: number) {
+  return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+}

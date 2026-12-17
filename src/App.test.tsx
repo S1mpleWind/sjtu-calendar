@@ -105,6 +105,48 @@ describe("calendar window", () => {
     expect((screen.getByLabelText("结束") as HTMLInputElement).value).toMatch(/T08:30$/);
   });
 
+  it("prefills the day editor from double clicks and reverse drags", async () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "日" }));
+    const track = container.querySelector(".day-track")!;
+    fireEvent.doubleClick(track, { clientY: 96 * 9 });
+    expect(screen.getByLabelText<HTMLInputElement>("开始").value).toMatch(/T09:00$/);
+    expect(screen.getByLabelText<HTMLInputElement>("结束").value).toMatch(/T10:00$/);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    Object.assign(track, { setPointerCapture: vi.fn() });
+    fireEvent.pointerDown(track, { pointerId: 1, clientY: 96 * 16 });
+    fireEvent.pointerMove(track, { pointerId: 1, clientY: 96 * 14.5 });
+    expect(screen.getByText(/90 分钟/)).toBeInTheDocument();
+    fireEvent.pointerUp(track, { pointerId: 1, clientY: 96 * 14.5 });
+    expect(screen.getByLabelText<HTMLInputElement>("开始").value).toMatch(/T14:30$/);
+    expect(screen.getByLabelText<HTMLInputElement>("结束").value).toMatch(/T16:00$/);
+  });
+
+  it("offers a parallel event during a class and resizes only one recurring occurrence", async () => {
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    const item = { occurrenceId: "event", eventId: "a", title: "个人安排", timezone: "Asia/Shanghai", category: "event",
+      startUtc: date + "T02:00:00Z", endUtc: date + "T03:00:00Z", originalStartLocal: date + "T10:00:00" };
+    const original = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args: unknown) => {
+      if (command === "get_sjtu_course_occurrences") return Promise.resolve([{ ...item, title: "数学", courseId: "c", occurrenceId: "course", note: "", endUtc: date + "T03:35:00Z" }]);
+      if (command === "get_calendar_occurrences") return Promise.resolve([item]);
+      if (command === "get_personal_event") return Promise.resolve({ id: "a", rrule: "FREQ=WEEKLY" });
+      return original(command, args);
+    });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "数学 同时段新建日程" }));
+    expect(screen.getByLabelText<HTMLInputElement>("结束").value).toMatch(/T11:35$/);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(screen.getByRole("button", { name: "日" }));
+    const card = screen.getByRole("button", { name: /个人安排/ });
+    expect(container.querySelectorAll(".day-slot")).toHaveLength(2);
+    Object.assign(card, { setPointerCapture: vi.fn() });
+    fireEvent.pointerDown(card.querySelector('[data-edge="end"]')!, { pointerId: 2, clientY: 96 * 11 });
+    fireEvent.pointerUp(card, { pointerId: 2, clientY: 96 * 11.5 });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_recurrence_exception", expect.objectContaining({
+      originalStartLocal: item.originalStartLocal, overrideValue: expect.objectContaining({ endLocal: date + "T11:30:00" }),
+    })));
+  });
   it("switches to month view and changes the displayed timezone", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -220,7 +262,7 @@ describe("calendar window", () => {
       return Promise.resolve(null);
     });
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: /单节备注测试课/ }));
+    await user.click(await screen.findByRole("button", { name: /单节备注测试课.*10:00/ }));
     await user.type(screen.getByRole("textbox", { name: "本次课的备注" }), "带讲义");
     await user.click(screen.getByRole("button", { name: "保存备注" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_sjtu_occurrence_note", { meetingId: "meeting-test", weekNumber: 1, note: "带讲义" }));

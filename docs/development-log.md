@@ -236,3 +236,9 @@
 - Added the official tauri-plugin-single-instance (locked to 2.5.5) as the first registered plugin, before dialog/window-state plugins, database setup and tray creation. Repeated launches call the existing show_main_window helper, which restores a minimized main window, shows it and requests focus.
 - Verification: cargo fmt, cargo check and git diff --check passed. No multi-process runtime test, test suite or Windows installer build was run for this change. No remote release was changed. Existing already-running older binaries do not gain this guard until they are exited and replaced with an updated build.
 - Official API reference: https://v2.tauri.app/plugin/single-instance/.
+
+### 2026-12-17 日视图与课程时段快捷新建
+
+- 基于 8c3eb77，复用个人日程编辑器和重叠分栏。日视图双击或拖选，日、周视图课程旁可按原时间新建。
+- 日视图拖动移动、拉伸两端、边缘滚动、Esc 取消。仅修改重复日程当次。跨天和不足 15 分钟的事项可点击编辑。
+- pnpm test（38 项）、pnpm lint、pnpm build 通过。尚未在 Windows 原生窗口手工验证拖动和滚动，未发布。

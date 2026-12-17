@@ -1,0 +1,57 @@
+.day-view .deadline-row { grid-template-columns: 58px 1fr; max-height: 115px; overflow-y: auto; }
+.canvas-strip.single-day { grid-template-columns: 1fr; }
+.day-grid { display: grid; grid-template-columns: 58px minmax(0, 1fr); }
+.day-grid .time-gutter span { font-size: 10px; color: #77847b; }
+.day-track {
+  position: relative;
+  margin-right: 12px;
+  background: repeating-linear-gradient(to bottom, #e6ede7 0 1px, transparent 1px 48px, #f3f6f3 48px 49px, transparent 49px 96px);
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+.day-slot { position: absolute; display: flex; gap: 5px; padding: 1px 4px; pointer-events: none; }
+.day-slot > button { pointer-events: auto; }
+.day-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden;
+  padding: 0 14px;
+  border: 0;
+  border-left: 3px solid;
+  border-radius: 7px;
+  background: #edf6ef;
+  color: #33583f;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+.day-card:has(i) { cursor: grab; }
+.day-card:active:has(i) { cursor: grabbing; }
+.day-card.course-block { background: #eef1ff; color: #445282; }
+.day-card:hover { filter: brightness(.98); }
+.day-card strong, .day-card small { overflow: hidden; text-overflow: ellipsis; }
+.day-card span, .day-card small { font-size: 11px; opacity: .8; }
+.day-card i { position: absolute; inset-inline: 0; height: 6px; cursor: ns-resize; }
+.day-card i[data-edge=start] { top: 0; }
+.day-card i[data-edge=end] { bottom: 0; }
+.day-card:hover i::after { content: ""; display: block; margin: 2px auto; height: 2px; width: 28px; background: #8aab95; border-radius: 2px; }
+.course-add { align-self: center; height: 28px; max-height: 100%; width: 28px; padding: 0; background: #f5f8f5; color: #377353; border: 1px solid #dbe8de; border-radius: 7px; }
+.course-add:hover { background: #dfefe3; }
+.day-preview {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 3px;
+  padding: 2px 10px;
+  border: 1px solid #45916a;
+  border-radius: 6px;
+  color: #28553e;
+  background: rgb(221 242 229 / 94%);
+  font-size: 12px;
+  font-weight: 600;
+}
+.week-course-add { position: absolute; z-index: 2; width: 19px; height: 19px; font-size: 13px; border-radius: 5px; }
