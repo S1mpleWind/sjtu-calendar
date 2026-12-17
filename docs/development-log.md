@@ -229,3 +229,10 @@
 - Weekly queries now order completed items first, then retain creation order within completed/pending groups. Unchecking returns an item to its pending position. New pending tasks remain at the bottom; the add form is also placed below existing tasks.
 - Completed titles and both collapsed/expanded details use light gray. Checkboxes use a muted gray-green fill/checkmark, with a visible keyboard focus outline and native fallback under forced colors.
 - Verification: pnpm lint, pnpm build, cargo fmt, cargo check and git diff --check passed. Native visual review and tests were not run. No release or remote push was performed.
+
+## Single-instance startup guard — 2026-12-17
+
+- Cause: startup had no single-instance guard, so launching the executable repeatedly could create separate tray processes.
+- Added the official tauri-plugin-single-instance (locked to 2.5.5) as the first registered plugin, before dialog/window-state plugins, database setup and tray creation. Repeated launches call the existing show_main_window helper, which restores a minimized main window, shows it and requests focus.
+- Verification: cargo fmt, cargo check and git diff --check passed. No multi-process runtime test, test suite or Windows installer build was run for this change. No remote release was changed. Existing already-running older binaries do not gain this guard until they are exited and replaced with an updated build.
+- Official API reference: https://v2.tauri.app/plugin/single-instance/.

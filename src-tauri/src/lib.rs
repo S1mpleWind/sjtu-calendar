@@ -466,6 +466,12 @@ fn set_sjtu_occurrence_note(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Register first so a repeated launch exits before creating a tray or opening the database.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Err(error) = widget::show_main_window(app.clone()) {
+                eprintln!("Could not reveal the existing main window: {error}");
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let database_directory = app.path().app_data_dir()?;
