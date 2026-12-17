@@ -1,3 +1,4 @@
+.app-shell:has(.day-view) { height: 100vh; }
 .day-view .deadline-row { grid-template-columns: 58px 1fr; max-height: 115px; overflow-y: auto; }
 .canvas-strip.single-day { grid-template-columns: 1fr; }
 .day-grid { display: grid; grid-template-columns: 58px minmax(0, 1fr); }
@@ -10,7 +11,7 @@
   user-select: none;
   touch-action: none;
 }
-.day-slot { position: absolute; display: flex; gap: 5px; padding: 1px 4px; pointer-events: none; }
+.day-slot { position: absolute; display: flex; gap: 5px; padding: 0 4px; pointer-events: none; }
 .day-slot > button { pointer-events: auto; }
 .day-card {
   position: relative;
@@ -30,16 +31,34 @@
   text-align: left;
   white-space: nowrap;
 }
-.day-card:has(i) { cursor: grab; }
+.day-card:has(i) { overflow: visible; cursor: grab; }
 .day-card:active:has(i) { cursor: grabbing; }
 .day-card.course-block { background: #eef1ff; color: #445282; }
 .day-card:hover { filter: brightness(.98); }
 .day-card strong, .day-card small { overflow: hidden; text-overflow: ellipsis; }
 .day-card span, .day-card small { font-size: 11px; opacity: .8; }
-.day-card i { position: absolute; inset-inline: 0; height: 6px; cursor: ns-resize; }
-.day-card i[data-edge=start] { top: 0; }
-.day-card i[data-edge=end] { bottom: 0; }
-.day-card.day-draft i::after, .day-card:hover i::after { content: ""; display: block; margin: 2px auto; height: 2px; width: 28px; background: #8aab95; border-radius: 2px; }
+.day-card i[data-edge] {
+  position: absolute;
+  inset-inline: 0;
+  height: min(14px, calc(25% + 3px));
+  cursor: ns-resize;
+  touch-action: none;
+}
+.day-card i[data-edge=start] { top: -3px; }
+.day-card i[data-edge=end] { bottom: -3px; }
+.day-card i[data-edge]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 3px;
+  border-radius: 3px;
+  background: #9bbda6;
+}
+.day-card i[data-edge=start]::after { top: 5px; }
+.day-card i[data-edge=end]::after { bottom: 5px; }
+.day-card i[data-edge]:hover::after { background: #347954; width: 52px; }
 .course-add { align-self: center; height: 28px; max-height: 100%; width: 28px; padding: 0; background: #f5f8f5; color: #377353; border: 1px solid #dbe8de; border-radius: 7px; }
 .course-add:hover { background: #dfefe3; }
 .day-preview {
@@ -59,9 +78,8 @@
   position: absolute;
   inset-inline: 4px;
   cursor: text;
-  border: 1px solid #559274;
-  border-left-width: 3px;
-  box-shadow: 0 2px 8px #21573817;
+  border-left-color: #559274;
+  box-shadow: inset 0 0 0 1px #559274, 0 2px 8px #21573817;
 }
 .day-draft input {
   flex: 1;
