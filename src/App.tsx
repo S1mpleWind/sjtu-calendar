@@ -10,6 +10,7 @@ import {
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { toggleWidget } from "./lib/backend";
 import "./App.css";
+import WeekEvent from "./WeekEvent";
 import DayColumn, { type Span } from "./DayColumn";
 import { clockTime, dayMinutes, groupByDay, layoutOverlaps } from "./lib/calendar-days";
 import { useCalendarUpdates } from "./lib/calendar-updates";
@@ -239,10 +240,11 @@ function App() {
     try {
       const event = await getPersonalEvent(item.eventId);
       if (!event) throw new Error("找不到该日程，请刷新后重试");
-      const original = dayMinutes(item, selectedDate, timezone);
+      const day = dateInZone(new Date(item.startUtc), timezone);
+      const original = dayMinutes(item, day, timezone);
       const shift = (utc: string, delta: number, target: number) => {
         const moved = new Date(Date.parse(utc) + delta * 60000).toISOString();
-        const expected = target === 1440 ? addDays(selectedDate, 1) + "T00:00" : selectedDate + "T" + clockTime(target);
+        const expected = target === 1440 ? addDays(day, 1) + "T00:00" : day + "T" + clockTime(target);
         if (!localDateTime(moved, timezone).startsWith(expected)) throw new Error("跨越夏令时切换，请点开日程手动调整时间");
         return localDateTime(moved, item.timezone);
       };
@@ -609,7 +611,11 @@ function WeekView({ onQuickCreate, onReschedule, working, days, grouped, courses
         const isCourse = "courseId" in item;
         const hasNote = "courseId" in item && item.note.length > 0;
         return <Fragment key={item.occurrenceId}>
-          <button className={`event-block ${isCourse ? "course-block" : ""}`} style={{ top: `${Math.max(0, top)}px`, height: `${height}px`, left: `calc(${position.column * 100 / position.columns}% + 3px)`, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 3px)`, borderLeftColor: item.color }} key={item.occurrenceId} onClick={() => isCourse ? onOpenCourse(item) : onOpen(item)} type="button">{hasNote && <span className="course-note-star" aria-label="含备注">★</span>}<strong>{item.title}</strong><span>{isCourse ? intervalLabel(item.startUtc, item.endUtc, timezone) : timeLabel(item, timezone)}</span>{height > 54 && item.location && <small>{item.location}</small>}{isCourse && height > 74 && item.teacher && <small>{item.teacher}</small>}</button>
+          {isCourse ? <button className={`event-block ${isCourse ? "course-block" : ""}`} style={{ top: `${Math.max(0, top)}px`, height: `${height}px`, left: `calc(${position.column * 100 / position.columns}% + 3px)`, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 3px)`, borderLeftColor: item.color }} key={item.occurrenceId} onClick={() => isCourse ? onOpenCourse(item) : onOpen(item)} type="button">{hasNote && <span className="course-note-star" aria-label="含备注">★</span>}<strong>{item.title}</strong><span>{isCourse ? intervalLabel(item.startUtc, item.endUtc, timezone) : timeLabel(item, timezone)}</span>{height > 54 && item.location && <small>{item.location}</small>}{isCourse && height > 74 && item.teacher && <small>{item.teacher}</small>}</button> : <WeekEvent item={item} span={segment} style={{ top: `${Math.max(0, top)}px`, height: `${height}px`, left: `calc(${position.column * 100 / position.columns}% + 3px)`, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 3px)`, borderLeftColor: item.color }}
+            editable={segment.start >= FIRST_HOUR * 60 && segment.end - segment.start >= 15 && dateInZone(new Date(item.startUtc), timezone) === day && dateInZone(new Date(Date.parse(item.endUtc) - 1), timezone) === day}
+            working={working} onOpen={() => onOpen(item)} onResize={onReschedule}>
+            <strong>{item.title}</strong><span>{timeLabel(item, timezone)}</span>{height > 54 && item.location && <small>{item.location}</small>}
+          </WeekEvent>}
           {isCourse && <button type="button" className="course-add week-course-add" style={{ top: top + height - 22, right: `calc(${(position.columns - position.column - 1) * 100 / position.columns}% + 6px)` }} title="在这节课的时间新建日程"
             aria-label={item.title + " 同时段新建日程"} onClick={() => onNew(day, clockTime(segment.start), segment.end - segment.start)}>＋</button>}
         </Fragment>;

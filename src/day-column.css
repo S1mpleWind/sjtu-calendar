@@ -90,3 +90,12 @@
   outline: none;
   user-select: text;
 }
+.resizable-week-event { overflow: visible; }
+.resizable-week-event i[data-edge] { position: absolute; inset-inline: 0; height: 10px; cursor: ns-resize; touch-action: none; }
+.resizable-week-event i[data-edge=start] { top: -3px; }
+.resizable-week-event i[data-edge=end] { bottom: -3px; }
+.resizable-week-event i[data-edge]::after { content: ""; position: absolute; left: 50%; transform: translateX(-50%); width: 24px; height: 2px; background: #9bbda6; border-radius: 2px; }
+.resizable-week-event i[data-edge=start]::after { top: 4px; }
+.resizable-week-event i[data-edge=end]::after { bottom: 4px; }
+.resizable-week-event > strong, .resizable-week-event > span, .resizable-week-event > small { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.resizable-week-event .week-resize-time { position: absolute; inset: 0; padding: 5px; background: #dfefe3; border-radius: 5px; color: #28553e; }
